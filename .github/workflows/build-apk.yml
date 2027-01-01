@@ -67,7 +67,12 @@ jobs:
         if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_build) }}
         uses: android-actions/setup-android@v3
         with:
-          accept-android-sdk-license: true
+          # Google removed the legacy `tools` package from the SDK repository,
+          # and this action's default `packages` list still contains it, which
+          # makes sdkmanager exit 1 ("Failed to find package 'tools'").
+          # Everything the app actually needs is installed explicitly below.
+          packages: platform-tools
+          accept-android-sdk-licenses: true
           log-accepted-android-sdk-licenses: false
 
       - name: Install Android SDK components
@@ -139,6 +144,9 @@ jobs:
           RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
           RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
         run: |
+          # pipefail: `| tee` otherwise replaces Gradle's exit code with tee's,
+          # which silently defeated the debug-build fallback below.
+          set -o pipefail
           {
             echo "release signing: ${{ steps.keystore.outputs.present }}"
             ./gradlew assembleRelease --no-daemon --stacktrace
@@ -149,6 +157,7 @@ jobs:
         working-directory: android
         continue-on-error: true
         run: |
+          set -o pipefail
           echo "::warning::Release build failed; falling back to debug build"
           ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee -a build.log
 
