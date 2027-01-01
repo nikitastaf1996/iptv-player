@@ -36,7 +36,6 @@ android/app/build/
 android/app/.cxx/
 android/**/.cxx/
 android/**/build/
-android/app/debug.keystore
 android/local.properties
 *.iml
 .idea/
@@ -75,6 +74,14 @@ buck-out/
 # Test output
 coverage/
 __tests__/snapshots/
+
+# The signing keystore IS committed on purpose. This is a personal sideload app
+# so a debug-grade key is fine, but it must be a single stable key or Android
+# refuses to install a new APK over an existing one. Losing this file means
+# every user has to uninstall once before the next update.
+# If you ever ship this to the Play Store, replace it with a private key and
+# remove this exception.
+!android/app/debug.keystore
 
 # APKs are now built by GitHub Actions and distributed as workflow
 # artifacts (see .github/workflows/build-apk.yml). They are no longer

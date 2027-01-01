@@ -4,6 +4,8 @@ React Native Android app for playing `.m3u` / `.m3u8` IPTV playlists.
 
 [**⬇ Download the APK**](https://github.com/nikitastaf1996/iptv-player/releases/download/latest/iptv-player-latest.apk) · [All releases](https://github.com/nikitastaf1996/iptv-player/releases)
 
+Updates install in place — no uninstall needed. See [Installing](#download--install).
+
 ## Features
 
 - **Load playlist** from URL — 30s timeout, size-capped read, relative stream URLs are resolved against the playlist
@@ -23,20 +25,24 @@ React Native Android app for playing `.m3u` / `.m3u8` IPTV playlists.
 
 | Build | URL |
 |---|---|
-| **v1.3.0** (current) | https://github.com/nikitastaf1996/iptv-player/releases/download/v1.3.0/iptv-player-v1.3.0.apk |
+| **v1.3.1** (current) | https://github.com/nikitastaf1996/iptv-player/releases/download/v1.3.1/iptv-player-v1.3.1.apk |
 | Rolling latest (rebuilt on every push) | https://github.com/nikitastaf1996/iptv-player/releases/download/latest/iptv-player-latest.apk |
 | All releases | https://github.com/nikitastaf1996/iptv-player/releases |
 
-Both files are the same build right now (29.1 MB, `versionCode 5`, arm64-v8a +
-armeabi-v7a). Verify with:
+Both point at the current build (arm64-v8a + armeabi-v7a, ~29 MB).
 
-```
-sha256sum iptv-player-v1.3.0.apk
-# bd9b3f65322da0bd4c9807f97e1cb06a9a9dbef69fce5625119aa012e61692c3
-```
+**Signing:** every APK — from CI or from your own `./gradlew` — is signed with
+the keystore committed at `android/app/debug.keystore`, certificate
+`5f:c1:1e:0e:a2:8e:e2:92:4c:ca:ed:13:cb:67:c7:d1:47:f2:2a:b2:38:39:6d:64:9c:bf:54:1e:a9:59:9e:1b`
+(`CN=IPTV Player`). Because that key never changes, installing a new APK over an
+existing one keeps your saved playlists and cached channel results instead of
+being rejected as a signature mismatch.
 
-The APK is signed with certificate `5f:c1:1e:0e:a2:8e:e2:92:4c:ca:ed:13:cb:67:c7:d1:47:f2:2a:b2:38:39:6d:64:9c:bf:54:1e:a9:59:9e:1b`
-(`CN=IPTV Player`) — every future build carries the same certificate, so updates install in place.
+It is a debug-grade key, stored in the repo on purpose: this is a personal
+sideload app, so there is no secret to back up or rotate. The trade-off is that
+anyone could produce an APK with the same signing identity — relevant only if
+you'd install a build from an untrusted source. If this ever goes to the Play
+Store, replace it with a private key and re-ignore the file.
 
 1. Download the `.apk` on your phone (or transfer it)
 2. Tap to install — allow "Install unknown apps" for your browser / file manager if prompted
@@ -44,7 +50,9 @@ The APK is signed with certificate `5f:c1:1e:0e:a2:8e:e2:92:4c:ca:ed:13:cb:67:c7
 
 The APK is signed with a stable self-owned key, so a new build **installs over the old one** and keeps your saved playlists. Every build is sideloadable but **not Play-Store ready**.
 
-> **One-time note:** builds before v1.3.0 used a throwaway debug key generated on the CI runner. If you have one of those installed, uninstall it once before installing v1.3.0 — Android refuses to upgrade across different signing keys.
+> **One-time note:** builds before v1.3.0 used a throwaway key generated fresh
+> on every CI run, so no two were compatible. If you have one of those old
+> installs, uninstall it **once**; from v1.3.0 onward every build upgrades in place.
 
 ## What's new in v1.3.0
 
@@ -80,15 +88,8 @@ keytool -genkeypair -keystore app/debug.keystore -storepass android \
 # app/build/outputs/apk/release/app-release.apk
 ```
 
-To sign with the stable key instead of the debug key, export these before Gradle runs
-(CI does this automatically from the repository secrets):
-
-```bash
-export RELEASE_KEYSTORE_FILE=/path/to/release.keystore
-export RELEASE_STORE_PASSWORD=…
-export RELEASE_KEY_ALIAS=iptvplayer
-export RELEASE_KEY_PASSWORD=…
-```
+If you delete `android/app/debug.keystore`, Gradle regenerates a different one
+and your next APK will no longer upgrade in place — keep it committed.
 
 `assembleRelease` also bundles the JS through Metro, so no `npm start` is needed.
 
@@ -97,11 +98,12 @@ export RELEASE_KEY_PASSWORD=…
 `.github/workflows/build-apk.yml` runs on every push to `main`:
 
 1. `npm ci` → `npm run lint` → `npx jest --ci` (a failing check stops the build — no broken APK gets published)
-2. Restores the signing keystore from `RELEASE_KEYSTORE_BASE64` and builds `assembleRelease`
+2. Checks the committed keystore is still present, then builds `assembleRelease`
 3. Uploads the APK as a workflow artifact, logs its SHA-256 and the signing certificate
 4. Publishes **two** GitHub releases: a pinned `vX.Y.Z` (version taken from `package.json`) and the rolling `latest` prerelease
 
-Required repository secrets: `RELEASE_KEYSTORE_BASE64`, `RELEASE_STORE_PASSWORD`, `RELEASE_KEY_ALIAS`, `RELEASE_KEY_PASSWORD`. The keystore itself is never committed (`.gitignore` blocks `*.keystore`); back it up somewhere safe — losing it means losing upgrade-in-place for existing installs.
+**No repository secrets are required.** The workflow uses the committed
+keystore, so the pipeline works from a fresh clone with zero setup.
 
 ## Project layout
 
