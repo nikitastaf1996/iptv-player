@@ -23,8 +23,20 @@ React Native Android app for playing `.m3u` / `.m3u8` IPTV playlists.
 
 | Build | URL |
 |---|---|
-| Rolling latest (rebuilt on every push) | `https://github.com/nikitastaf1996/iptv-player/releases/download/latest/iptv-player-latest.apk` |
-| Pinned releases | https://github.com/nikitastaf1996/iptv-player/releases |
+| **v1.3.0** (current) | https://github.com/nikitastaf1996/iptv-player/releases/download/v1.3.0/iptv-player-v1.3.0.apk |
+| Rolling latest (rebuilt on every push) | https://github.com/nikitastaf1996/iptv-player/releases/download/latest/iptv-player-latest.apk |
+| All releases | https://github.com/nikitastaf1996/iptv-player/releases |
+
+Both files are the same build right now (29.1 MB, `versionCode 5`, arm64-v8a +
+armeabi-v7a). Verify with:
+
+```
+sha256sum iptv-player-v1.3.0.apk
+# bd9b3f65322da0bd4c9807f97e1cb06a9a9dbef69fce5625119aa012e61692c3
+```
+
+The APK is signed with certificate `5f:c1:1e:0e:a2:8e:e2:92:4c:ca:ed:13:cb:67:c7:d1:47:f2:2a:b2:38:39:6d:64:9c:bf:54:1e:a9:59:9e:1b`
+(`CN=IPTV Player`) — every future build carries the same certificate, so updates install in place.
 
 1. Download the `.apk` on your phone (or transfer it)
 2. Tap to install — allow "Install unknown apps" for your browser / file manager if prompted
