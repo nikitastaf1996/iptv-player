@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FileProvider paths for the Export feature.
+  Only <cache-dir>/exports is shared; everything else stays private.
+-->
+<paths>
+    <cache-path
+        name="exports"
+        path="exports/" />
+</paths>

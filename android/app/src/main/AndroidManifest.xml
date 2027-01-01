@@ -57,5 +57,19 @@
         android:foregroundServiceType="dataSync"
         android:exported="false" />
 
+      <!-- Exposes exported .m3u files to other apps (VLC, Files, Drive …)
+           without granting access to the rest of the cache directory.
+           Authority must match "${applicationId}.fileprovider" used in
+           ShareModule.kt. -->
+      <provider
+        android:name="androidx.core.content.FileProvider"
+        android:authorities="${applicationId}.fileprovider"
+        android:exported="false"
+        android:grantUriPermissions="true">
+        <meta-data
+          android:name="android.support.FILE_PROVIDER_PATHS"
+          android:resource="@xml/file_paths" />
+      </provider>
+
     </application>
 </manifest>

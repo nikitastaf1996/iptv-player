@@ -5,11 +5,14 @@ import com.facebook.react.bridge.NativeModule
 import com.facebook.react.bridge.ReactApplicationContext
 import com.facebook.react.uimanager.ViewManager
 
-/** Registers [PiPModule] so JS can import it via NativeModules.PiPModule. */
+/** Registers the hand-written bridge modules for JS (NativeModules.PiPModule / ShareModule). */
 class PiPPackage : ReactPackage {
     override fun createNativeModules(
         reactContext: ReactApplicationContext,
-    ): List<NativeModule> = listOf(PiPModule(reactContext))
+    ): List<NativeModule> = listOf(
+        PiPModule(reactContext),
+        ShareModule(reactContext),
+    )
 
     override fun createViewManagers(
         reactContext: ReactApplicationContext,

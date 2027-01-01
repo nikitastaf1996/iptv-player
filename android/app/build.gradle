@@ -54,10 +54,48 @@ react {
     autolinkLibrariesWithApp()
 }
 
+import groovy.json.JsonSlurper
+
 /**
  * Set this to true to Run Proguard on Release builds to minify the Java bytecode.
  */
 def enableProguardInReleaseBuilds = false
+
+/**
+ * Single source of truth for the app version: package.json.
+ * (versionCode still has to be bumped by hand — Android requires it to grow.)
+ */
+def packageJson = new JsonSlurper().parse(new File(rootProject.projectDir, "../package.json"))
+def appVersion = packageJson.version
+
+/**
+ * Release signing.
+ *
+ * Previously every CI run generated a brand-new debug keystore, so each APK
+ * was signed by a different key and installing an update over an existing
+ * install failed with "signatures with which this package was created do not
+ * match" — forcing a full reinstall and losing saved playlists.
+ *
+ * If a stable keystore is available (from the RELEASE_KEYSTORE_* CI secrets,
+ * injected as env vars or gradle properties) we sign with it, so every build
+ * can upgrade the previous one in place. Otherwise we fall back to the debug
+ * keystore so a plain local `./gradlew assembleRelease` still works.
+ */
+def signingSecret = { String name ->
+    def value = project.findProperty(name) ?: System.getenv(name)
+    return (value != null && value.toString().trim().length() > 0) ? value.toString() : null
+}
+
+def releaseStorePath = signingSecret("RELEASE_KEYSTORE_FILE")
+def releaseStorePassword = signingSecret("RELEASE_STORE_PASSWORD")
+def releaseKeyAlias = signingSecret("RELEASE_KEY_ALIAS")
+def releaseKeyPassword = signingSecret("RELEASE_KEY_PASSWORD")
+
+def hasReleaseSigning = releaseStorePath != null &&
+    releaseStorePassword != null &&
+    releaseKeyAlias != null &&
+    releaseKeyPassword != null &&
+    new File(releaseStorePath).exists()
 
 /**
  * The preferred build flavor of JavaScriptCore (JSC)
@@ -82,8 +120,8 @@ android {
         applicationId "com.iptvplayer.app"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 4
-        versionName "1.2.1"
+        versionCode 5
+        versionName appVersion
     }
     signingConfigs {
         debug {
@@ -92,6 +130,15 @@ android {
             keyAlias 'androiddebugkey'
             keyPassword 'android'
         }
+        if (hasReleaseSigning) {
+            release {
+                storeFile file(releaseStorePath)
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+                storeType "jks"
+            }
+        }
     }
     buildTypes {
         debug {
@@ -99,7 +146,7 @@ android {
         }
         release {
             // Release signed with debug keystore — sideloadable APK, NOT Play-Store ready.
-            signingConfig signingConfigs.debug
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
             minifyEnabled enableProguardInReleaseBuilds
             proguardFiles getDefaultProguardFile("proguard-android.txt"), "proguard-rules.pro"
         }

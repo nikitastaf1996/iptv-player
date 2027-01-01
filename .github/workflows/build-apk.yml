@@ -1,40 +1,77 @@
 name: Build APK
 
-# Triggered on every push to main/master, plus manual dispatch.
-# Produces a release APK signed with the debug keystore (sideloadable,
-# not Play-Store-ready).
+# Runs on every push to main/master plus manual dispatch.
+# Gate first (typecheck, lint, tests), then build a release APK.
+#
+# Signing: if the RELEASE_KEYSTORE_* repository secrets exist, every build is
+# signed with the SAME key, so a new APK installs over the old one without
+# uninstalling. Without them it falls back to a generated debug key.
 on:
   push:
     branches: [main, master]
   workflow_dispatch:
+    inputs:
+      skip_build:
+        description: 'Run checks only (no APK, no release)'
+        required: false
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-apk-${{ github.ref }}
+  cancel-in-progress: true
 
 jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    # Required so the auto-generated GITHUB_TOKEN can publish releases
-    # via softprops/action-gh-release@v2. Without this, the token defaults
-    # to read-only and the release step fails with HTTP 403.
-    permissions:
-      contents: write
 
     steps:
       - name: Checkout
         uses: actions/checkout@v4
 
+      - name: Set up Node 22
+        uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+
+      # ---------------------------------------------------------------- q u a l i t y
+      - name: Install JS deps
+        run: npm ci
+
+      - name: Typecheck + lint
+        run: npm run lint
+
+      - name: Unit + component tests
+        run: npx jest --ci --runInBand
+
+      - name: Read app version
+        id: version
+        run: |
+          VERSION=$(node -p "require('./package.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "App version: v$VERSION"
+
       - name: Set up JDK 17
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_build) }}
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '17'
 
       - name: Set up Android SDK
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_build) }}
         uses: android-actions/setup-android@v3
         with:
           accept-android-sdk-license: true
           log-accepted-android-sdk-licenses: false
 
       - name: Install Android SDK components
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_build) }}
         run: |
           yes | sdkmanager --licenses > /dev/null 2>&1 || true
           sdkmanager --install \
@@ -46,16 +83,24 @@ jobs:
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.1.12297006" >> $GITHUB_ENV
           echo "ANDROID_NDK_ROOT=$ANDROID_HOME/ndk/27.1.12297006" >> $GITHUB_ENV
 
-      - name: Set up Node 22
-        uses: actions/setup-node@v4
-        with:
-          node-version: '22'
-          cache: npm
+      - name: Restore stable signing key
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_build) }}
+        id: keystore
+        env:
+          KEYSTORE_BASE64: ${{ secrets.RELEASE_KEYSTORE_BASE64 }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            echo "::warning::RELEASE_KEYSTORE_BASE64 secret is not set — falling back to a debug key (APKs will not be upgrade-in-place)"
+            echo "present=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          printf '%s' "$KEYSTORE_BASE64" | base64 -d > "$RUNNER_TEMP/release.keystore"
+          echo "present=true" >> "$GITHUB_OUTPUT"
+          echo "file=$RUNNER_TEMP/release.keystore" >> "$GITHUB_OUTPUT"
+          echo "✓ Stable release keystore restored ($(wc -c < "$RUNNER_TEMP/release.keystore") bytes)"
 
-      - name: Install JS deps
-        run: npm install
-
-      - name: Generate debug keystore
+      - name: Generate debug keystore (fallback / debug variant)
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_build) }}
         working-directory: android/app
         run: |
           if [ ! -f debug.keystore ]; then
@@ -74,6 +119,7 @@ jobs:
           fi
 
       - name: Cache Gradle dependencies
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_build) }}
         uses: actions/cache@v4
         with:
           path: |
@@ -84,19 +130,49 @@ jobs:
 
       - name: Build release APK
         id: buildRelease
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_build) }}
         working-directory: android
         continue-on-error: true
-        run: ./gradlew assembleRelease --no-daemon --stacktrace 2>&1 | tee build.log
+        env:
+          RELEASE_KEYSTORE_FILE: ${{ steps.keystore.outputs.file }}
+          RELEASE_STORE_PASSWORD: ${{ secrets.RELEASE_STORE_PASSWORD }}
+          RELEASE_KEY_ALIAS: ${{ secrets.RELEASE_KEY_ALIAS }}
+          RELEASE_KEY_PASSWORD: ${{ secrets.RELEASE_KEY_PASSWORD }}
+        run: |
+          {
+            echo "release signing: ${{ steps.keystore.outputs.present }}"
+            ./gradlew assembleRelease --no-daemon --stacktrace
+          } 2>&1 | tee build.log
 
       - name: If release failed, try debug APK
+        if: ${{ steps.buildRelease.outcome == 'failure' && !(github.event_name == 'workflow_dispatch' && inputs.skip_build) }}
         working-directory: android
-        if: steps.buildRelease.outcome == 'failure'
         continue-on-error: true
         run: |
           echo "::warning::Release build failed; falling back to debug build"
           ./gradlew assembleDebug --no-daemon --stacktrace 2>&1 | tee -a build.log
 
-      - name: Upload build log (always)
+      - name: Inspect APK (size, signing cert, checksum)
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_build) }}
+        id: apk
+        run: |
+          APK=$(ls android/app/build/outputs/apk/release/*.apk android/app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
+          if [ -z "$APK" ]; then
+            echo "::error::No APK was built. Check the build-log artifact for the Gradle error."
+            exit 1
+          fi
+          echo "apk=$APK" >> "$GITHUB_OUTPUT"
+          ls -lh "$APK"
+          SHA=$(sha256sum "$APK" | cut -d' ' -f1)
+          echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
+          echo "SHA-256: $SHA"
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | head -1)
+          if [ -x "${BT}apksigner" ]; then
+            "${BT}apksigner" verify --print-certs "$APK" | head -12 || true
+          fi
+          echo "APK path: $APK"
+
+      - name: Upload build log
         if: always()
         uses: actions/upload-artifact@v4
         with:
@@ -105,54 +181,47 @@ jobs:
           if-no-files-found: ignore
           retention-days: 7
 
-      - name: Upload APK (always, if any exists)
-        if: always()
+      - name: Upload APK artifact
+        if: ${{ !(github.event_name == 'workflow_dispatch' && inputs.skip_build) }}
         uses: actions/upload-artifact@v4
         with:
           name: iptv-player-apk
-          path: |
-            android/app/build/outputs/apk/release/*.apk
-            android/app/build/outputs/apk/debug/*.apk
-          if-no-files-found: warn
+          path: ${{ steps.apk.outputs.apk }}
+          if-no-files-found: error
           retention-days: 30
           compression-level: 0
 
-      - name: Verify APK exists (fail the run if no APK at all)
-        if: always()
-        run: |
-          APK=$(ls android/app/build/outputs/apk/release/*.apk android/app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
-          if [ -z "$APK" ]; then
-            echo "::error::No APK was built. Check the build-log artifact for the Gradle error."
-            exit 1
-          fi
-          echo "✓ APK: $APK"
-          ls -lh "$APK"
+      # ------------------------------------------------------------- r e l e a s e s
+      - name: Publish versioned release (vX.Y.Z)
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v${{ steps.version.outputs.version }}
+          name: IPTV Player v${{ steps.version.outputs.version }}
+          prerelease: false
+          generate_release_notes: true
+          body: |
+            ## IPTV Player v${{ steps.version.outputs.version }}
 
-      - name: Print download instructions
-        if: always()
-        run: |
-          echo "::notice::Run URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}"
-          echo "::notice::Download the 'iptv-player-apk' artifact from the run page."
+            - **Commit:** [`${{ github.sha }}`](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
+            - **Run:** https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            - **SHA-256:** `${{ steps.apk.outputs.sha256 }}`
 
-      # -----------------------------------------------------------------
-      # Auto-publish a rolling "latest" prerelease on every push to main.
-      # The release is overwritten (same tag, same asset name) so users
-      # always have one stable URL to the freshest APK:
-      #   https://github.com/<owner>/<repo>/releases/download/latest/iptv-player-latest.apk
-      # -----------------------------------------------------------------
-      - name: Stage APK for release
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+            Sideloadable APK (not Play-Store ready). If a previous build was
+            signed with a different key, uninstall the old app once first.
+          files: |
+            ${{ steps.apk.outputs.apk }}
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Rename APK for the rolling release
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
-          APK=$(ls android/app/build/outputs/apk/release/*.apk android/app/build/outputs/apk/debug/*.apk 2>/dev/null | head -1)
-          if [ -z "$APK" ]; then
-            echo "::error::No APK to publish"
-            exit 1
-          fi
-          cp "$APK" iptv-player-latest.apk
+          cp "${{ steps.apk.outputs.apk }}" iptv-player-latest.apk
           ls -lh iptv-player-latest.apk
 
       - name: Publish / update rolling 'latest' prerelease
-        if: success() && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: softprops/action-gh-release@v2
         with:
           tag_name: latest
@@ -163,13 +232,31 @@ jobs:
 
             Auto-published from the most recent push to `main`.
 
+            - **Version:** ${{ steps.version.outputs.version }}
             - **Commit:** [`${{ github.sha }}`](https://github.com/${{ github.repository }}/commit/${{ github.sha }})
-            - **Pushed:** ${{ github.event.head_commit.timestamp }}
             - **Run:** https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+            - **SHA-256:** `${{ steps.apk.outputs.sha256 }}`
 
-            This release is overwritten on every push. For a stable versioned
-            release, see [v1.0.0](https://github.com/${{ github.repository }}/releases/tag/v1.0.0).
+            Direct download:
+            `https://github.com/${{ github.repository }}/releases/download/latest/iptv-player-latest.apk`
+
+            Overwritten on every push. For pinned versions see
+            [Releases](https://github.com/${{ github.repository }}/releases).
           files: |
             iptv-player-latest.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Summary
+        if: ${{ success() }}
+        run: |
+          {
+            echo "## IPTV Player build"
+            echo ""
+            echo "- Version: **v${{ steps.version.outputs.version }}**"
+            echo "- APK: \`${{ steps.apk.outputs.apk }}\`"
+            echo "- SHA-256: \`${{ steps.apk.outputs.sha256 }}\`"
+            echo "- Stable signing key: ${{ steps.keystore.outputs.present }}"
+            echo ""
+            echo "Download: https://github.com/${{ github.repository }}/releases/download/latest/iptv-player-latest.apk"
+          } >> "$GITHUB_STEP_SUMMARY"
