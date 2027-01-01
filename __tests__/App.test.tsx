@@ -72,6 +72,15 @@ const PLAYLIST = [
 
 const g = globalThis as any;
 
+/** Renderers created during the current test, unmounted in afterEach. */
+const mounted: TestRenderer.ReactTestRenderer[] = [];
+
+function mount(): TestRenderer.ReactTestRenderer {
+  const renderer = TestRenderer.create(React.createElement(App));
+  mounted.push(renderer);
+  return renderer;
+}
+
 /** Every string the UI is currently showing. */
 function visibleText(root: TestRenderer.ReactTestInstance): string {
   return root
@@ -136,7 +145,19 @@ beforeEach(async () => {
   }));
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // Unmount inside act(): VirtualizedList schedules cell-batching timeouts that
+  // would otherwise fire after the suite ends, and Jest reports that as a
+  // failure ("Cannot log after tests are done") even though every test passed.
+  while (mounted.length > 0) {
+    const renderer = mounted.pop()!;
+    await act(async () => {
+      renderer.unmount();
+      await new Promise<void>(resolve => {
+        setTimeout(() => resolve(), 20);
+      });
+    });
+  }
   delete g.fetch;
 });
 
@@ -144,7 +165,7 @@ describe('<App />', () => {
   it('renders the empty state when nothing is stored', async () => {
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
-      renderer = TestRenderer.create(React.createElement(App));
+      renderer = mount();
     });
     expect(visibleText(renderer.root)).toContain('No channels loaded yet');
     expect(visibleText(renderer.root)).toContain('IPTV Player');
@@ -171,7 +192,7 @@ describe('<App />', () => {
 
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
-      renderer = TestRenderer.create(React.createElement(App));
+      renderer = mount();
     });
     await act(async () => {
       await new Promise<void>(resolve => {
@@ -188,7 +209,7 @@ describe('<App />', () => {
   it('loads a playlist on Load and starts playback when a channel is tapped', async () => {
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
-      renderer = TestRenderer.create(React.createElement(App));
+      renderer = mount();
     });
 
     await loadPlaylist(renderer.root);
@@ -206,7 +227,7 @@ describe('<App />', () => {
   it('does not report a scan as finished before the service task runs', async () => {
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
-      renderer = TestRenderer.create(React.createElement(App));
+      renderer = mount();
     });
     await loadPlaylist(renderer.root);
 
@@ -247,7 +268,7 @@ describe('<App />', () => {
   it('falls back to an inline scan when the foreground service cannot start', async () => {
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
-      renderer = TestRenderer.create(React.createElement(App));
+      renderer = mount();
     });
     await loadPlaylist(renderer.root);
 
@@ -274,7 +295,7 @@ describe('<App />', () => {
   it('exports the playable channels as a real file', async () => {
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
-      renderer = TestRenderer.create(React.createElement(App));
+      renderer = mount();
     });
     await loadPlaylist(renderer.root);
     await press(renderer.root, 'Export');
@@ -290,7 +311,7 @@ describe('<App />', () => {
   it('never picks a dead channel for Random', async () => {
     let renderer!: TestRenderer.ReactTestRenderer;
     await act(async () => {
-      renderer = TestRenderer.create(React.createElement(App));
+      renderer = mount();
     });
     await loadPlaylist(renderer.root);
     await AsyncStorage.setItem(
