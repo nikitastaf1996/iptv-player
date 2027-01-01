@@ -134,7 +134,10 @@ android {
                 storePassword releaseStorePassword
                 keyAlias releaseKeyAlias
                 keyPassword releaseKeyPassword
-                storeType "jks"
+                // The CI keystore is PKCS12 (keytool's default). PKCS12 protects
+                // the private key with the STORE password — `keytool -keypass` is
+                // ignored — so RELEASE_KEY_PASSWORD must equal RELEASE_STORE_PASSWORD.
+                storeType "PKCS12"
             }
         }
     }

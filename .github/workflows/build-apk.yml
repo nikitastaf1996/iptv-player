@@ -175,6 +175,10 @@ jobs:
           SHA=$(sha256sum "$APK" | cut -d' ' -f1)
           echo "sha256=$SHA" >> "$GITHUB_OUTPUT"
           echo "SHA-256: $SHA"
+          case "$APK" in
+            */release/*.apk) echo "Signed release build ✓" ;;
+            *) echo "::warning::Publishing a DEBUG build — the release variant failed. Check the build-log artifact." ;;
+          esac
           BT=$(ls -d "$ANDROID_HOME"/build-tools/*/ | head -1)
           if [ -x "${BT}apksigner" ]; then
             "${BT}apksigner" verify --print-certs "$APK" | head -12 || true
@@ -201,6 +205,15 @@ jobs:
           compression-level: 0
 
       # ------------------------------------------------------------- r e l e a s e s
+      - name: Stage release assets
+        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          # Gradle's own file name (app-release.apk) is meaningless to a user
+          # browsing releases, so publish predictable, version-tagged names.
+          cp "${{ steps.apk.outputs.apk }}" "iptv-player-v${{ steps.version.outputs.version }}.apk"
+          cp "${{ steps.apk.outputs.apk }}" iptv-player-latest.apk
+          ls -lh iptv-player-*.apk
+
       - name: Publish versioned release (vX.Y.Z)
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         uses: softprops/action-gh-release@v2
@@ -219,15 +232,9 @@ jobs:
             Sideloadable APK (not Play-Store ready). If a previous build was
             signed with a different key, uninstall the old app once first.
           files: |
-            ${{ steps.apk.outputs.apk }}
+            iptv-player-v${{ steps.version.outputs.version }}.apk
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
-      - name: Rename APK for the rolling release
-        if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
-        run: |
-          cp "${{ steps.apk.outputs.apk }}" iptv-player-latest.apk
-          ls -lh iptv-player-latest.apk
 
       - name: Publish / update rolling 'latest' prerelease
         if: ${{ success() && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
